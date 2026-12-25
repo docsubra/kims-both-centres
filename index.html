@@ -1072,30 +1072,31 @@ function lines(D, a) {
   D.S.forEach(s => { const i = v[s].map(q => q.n >= 10).lastIndexOf(true); if (i >= 0) ends[s] = { i, p: v[s][i].p, y: Y(v[s][i].p) + 4 }; });
   if (ends.E && ends.M && Math.abs(ends.E.y - ends.M.y) < 13) { const top = ends.E.p >= ends.M.p ? 'E' : 'M', low = top === 'E' ? 'M' : 'E', mid = (ends.E.y + ends.M.y) / 2; ends[top].y = mid - 7; ends[low].y = mid + 7; }
   return `<div class="lc"><h4>${esc(a.t)}</h4><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(a.t + ' by month. ' + D.S.map(s => CENTRES[s].name + ': ' + ms.map((m, i) => v[s][i].n >= 10 ? monthName(m) + ' ' + v[s][i].p + '%' : '').filter(Boolean).join(', ')).join('. '))}">
-    <line x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}" stroke="#b9c3d1"/>${a.goal != null ? `<rect x="${L}" width="${W - L - R}" y="${Y(100)}" height="${Y(a.goal) - Y(100)}" fill="#e3f4e8"/><line x1="${L}" x2="${W - R}" y1="${Y(a.goal)}" y2="${Y(a.goal)}" stroke="#1c7c3c" stroke-dasharray="4 3"/><text x="${L + 2}" y="${Y(a.goal) + 12}" class="gt">Goal ${a.goal}%</text>` : `<text x="${L + 2}" y="${T - 3}" class="gt">${hi}%</text>`}
+    <line x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}" stroke="#b9c3d1"/>${a.goal != null ? `<rect x="${L}" width="${W - L - R}" y="${Y(100)}" height="${Y(a.goal) - Y(100)}" fill="#e3f4e8"/><line x1="${L}" x2="${W - R}" y1="${Y(a.goal)}" y2="${Y(a.goal)}" stroke="#1c7c3c" stroke-dasharray="4 3"/><text x="${L + 2}" y="${T - 3}" class="gt">Goal ${a.goal}%</text>` : `<text x="${L + 2}" y="${T - 3}" class="gt">${hi}%</text>`}
     ${D.S.map(s => { let d = '', pen = false; v[s].forEach((q, i) => { if (q.n < 10) { pen = false; return; } d += (pen ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(q.p).toFixed(1); pen = true; }); return `<path d="${d}" fill="none" stroke="var(--${s})" stroke-width="2.5" stroke-linejoin="round"/>` + v[s].map((q, i) => q.n >= 10 ? `<circle cx="${X(i)}" cy="${Y(q.p)}" r="4.5" fill="var(--${s})" stroke="#fff" stroke-width="1.5"/><circle cx="${X(i)}" cy="${Y(q.p)}" r="13" fill="transparent"><title>${CENTRES[s].name}, ${monthName(ms[i])}: ${q.p}% (${q.k} of ${q.n})</title></circle>` : '').join('') + (ends[s] ? `<text x="${X(ends[s].i) + 9}" y="${ends[s].y}" class="ev">${ends[s].p}%</text>` : ''); }).join('')}
     ${ms.map((m, i) => `<text x="${X(i)}" y="${H - 6}" text-anchor="${i ? 'middle' : 'start'}">${monthName(m)}</text>`).join('')}</svg></div>`;
 }
 
 /* ---------- what is going well, what needs work ---------- */
 function findings(D) {
-  const well = [], work = [];
+  const well = [], work = [], slip = [];
   D.S.forEach(s => {
     const g = by(D.f, s), tag = `<span class="tag ${s}">${CENTRES[s].short}</span>`;
     goals().forEach(a => { const v = score(a, g), m = moving(a, s); if (v.n < 10) return;
       const b = `<button class="lk" data-list="${keep(a.t + ': not met, ' + CENTRES[s].name, v.miss, a.show)}">`;
-      if (v.p >= a.goal) well.push([m && m.way === 'better' ? 200 : 100 + v.p - a.goal, tag, `${b}${esc(a.t)}: <b>${v.p}%</b></button>, goal ${a.goal}% ${m && m.way !== 'steady' ? move(m) : ''}`, a, s, v]);
+      if (v.p >= a.goal && m && m.way === 'worse') slip.push([0, tag, `${b}${esc(a.t)}: <b>${v.p}%</b></button>, still meets the goal of ${a.goal}% but was ${m.was}% ${move(m)}`]);
+      else if (v.p >= a.goal) well.push([m && m.way === 'better' ? 200 : 100 + v.p - a.goal, tag, `${b}${esc(a.t)}: <b>${v.p}%</b></button>, goal ${a.goal}% ${m && m.way !== 'steady' ? move(m) : ''}`, a, s, v]);
       else { work.push([(a.goal - v.p) + (m && m.way === 'worse' ? 15 : 0), tag, `${b}${esc(a.t)}: <b>${v.p}%</b></button>, goal ${a.goal}% ${m && m.way !== 'steady' ? move(m) : ''}`, a, s, v, m]); if (m && m.way === 'better') well.push([150, tag, `${esc(a.t)}: up from ${m.was}% to <b>${m.now}%</b> in 3 months ${move(m)}`, a, s, v]); }
     });
   });
-  return { well: well.sort((a, b) => b[0] - a[0]), work: work.sort((a, b) => b[0] - a[0]) };
+  return { well: well.sort((a, b) => b[0] - a[0]), work: work.sort((a, b) => b[0] - a[0]), slip };
 }
 const watchList = (w, n, empty) => w.length ? `<ul class="watch">${w.slice(0, n).map(x => `<li>${x[1]}<span>${x[2]}</span></li>`).join('')}</ul>` : none(empty);
 const spanText = D => (D.r.a === '0000' ? 'since the start' : niceDate(D.r.a) + ' to ' + (D.r.b === '9999' ? niceDate(isoDay(new Date())) : niceDate(D.r.b)));
 function summaryText(D) {
   const F = findings(D), strip_ = h => h.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
   const row = w => '- ' + strip_(w[1]) + ': ' + strip_(w[2]), nora = noraWork(D.f, D.calls), ee = D.f.filter(x => x.ee);
-  return `KIMS Anaesthesia, ${spanText(D)}\n\nCases: ${fmt(D.f.length)}${D.S.length > 1 ? ' (' + D.S.map(s => CENTRES[s].name + ' ' + fmt(by(D.f, s).length)).join(', ') + ')' : ''}\nEmergencies: ${fmt(ee.filter(isEmer).length)} (${pct(ee.filter(isEmer).length, ee.length) || 0}%)\nNORA work: ${fmt(nora.length)}\nOutside-OT calls: ${fmt(D.calls.length)}\nTransplant recipients: ${D.f.filter(x => x.recipient).length}, deceased donors: ${D.f.filter(x => x.donor).length}\n\nGoing well\n${F.well.slice(0, 5).map(row).join('\n') || '- Nothing to list yet'}\n\nNeeds work\n${F.work.slice(0, 6).map(row).join('\n') || '- No goal is being missed'}\n\nNo patient or doctor is named in this summary.`;
+  return `KIMS Anaesthesia, ${spanText(D)}\n\nCases: ${fmt(D.f.length)}${D.S.length > 1 ? ' (' + D.S.map(s => CENTRES[s].name + ' ' + fmt(by(D.f, s).length)).join(', ') + ')' : ''}\nEmergencies: ${fmt(ee.filter(isEmer).length)} (${pct(ee.filter(isEmer).length, ee.length) || 0}%)\nNORA work: ${fmt(nora.length)}\nOutside-OT calls: ${fmt(D.calls.length)}\nTransplant recipients: ${D.f.filter(x => x.recipient).length}, deceased donors: ${D.f.filter(x => x.donor).length}\n\nGoing well\n${F.well.slice(0, 5).map(row).join('\n') || '- Nothing to list yet'}\n\nNeeds work\n${F.work.slice(0, 6).concat(F.slip).map(row).join('\n') || '- No goal is being missed'}\n\nNo patient or doctor is named in this summary.`;
 }
 
 const AREAS = [['Emergencies', isEmer], ['Children under 12', x => x.years != null && x.years < 12], ['ASA III to V', x => /^(III|IV|V)$/.test(x.asa)], ['TIVA', x => /TIVA/.test(x.gaTech)], ['Spinal or epidural', x => x.neur], ['Nerve blocks', x => x.blocks.length > 0], ['Obstetrics', x => x.sp === 'Obstetrics' || x.nora === 'labour'], ['Neuro', x => /^Neuro/.test(x.sp)], ['Cardiac and chest', x => /^(Cardiothoracic|Cardiology)$/.test(x.sp)], ['NORA', x => !!x.nora], ['Transplants and donors', x => x.recipient || x.donor || x.implant]];
@@ -1108,7 +1109,7 @@ const PAGES = {
       <div class="tiles">${tile(D, 'All cases', D.f, { prev: D.prev })}${tile(D, 'Emergencies', D.f.filter(isEmer), { of: ee.length, ofWhat: 'cases', prev: P(isEmer) })}${tile(D, 'ASA III and above', D.f.filter(high), { of: asa.length, ofWhat: 'cases with an ASA grade', prev: P(high), line: x => 'ASA ' + x.asa })}${tile(D, 'NORA work', nora, { prev: pn })}
       ${tile(D, 'Outside-OT calls', D.calls, { prev: D.prevCalls })}${tile(D, 'Hours of anaesthesia', D.f.filter(x => x.min), { value: g => Math.round(sum(g, x => x.min) / 60), prev: timed ? D.prev : null, extra: noTime ? fmt(noTime) + ' cases have no duration' : '', line: x => x.min + ' min' })}${tile(D, 'Cases with a complication', D.live.filter(x => x.comps.length), { of: D.live.length, ofWhat: 'cases with details', line: x => x.comps.join(', ') })}${tile(D, 'Transplants and deceased donors', D.f.filter(x => x.recipient || x.donor), { line: x => x.donor ? 'Donor' : 'Recipient' })}</div>
       <div class="grid">${card('Quality at a glance', 'Each goal, side by side. Green is met, amber is within 15 points, red is further away', `<div class="glance" style="--n:${D.S.length}"><span></span>${D.S.map(s => `<b><i class="dot ${s}"></i>${CENTRES[s].short}</b>`).join('')}${goals().map(a => `<span>${esc(a.t)} <small>goal ${a.goal}%</small></span>${D.S.map(s => pill(a, s, by(D.f, s))).join('')}`).join('')}</div>`)}
-      <div class="stack">${card('Going well', 'Goals met, and measures that are clearly improving', watchList(F.well, 5, 'Nothing to list in these dates yet.'), 'good')}${card('Needs work', 'Furthest from the goal first. The Next steps page says what to do', watchList(F.work, 5, 'No goal is being missed in these dates.'), 'bad')}</div>
+      <div class="stack">${card('Going well', 'Goals met, and measures that are clearly improving', watchList(F.well, 5, 'Nothing to list in these dates yet.'), 'good')}${card('Needs work', 'Furthest from the goal first. The Next steps page says what to do', watchList(F.work.slice(0, 5).concat(F.slip), 8, 'No goal is being missed in these dates.'), 'bad')}</div>
       ${card('Cases each month', 'Theatre and NORA cases together', months(D, [].concat(...D.S.map(s => data[s].cases)), 'All cases'))}${card('Specialties', 'Share of each centre’s cases', bars(D, D.f, x => x.sp, { top: 8 }))}</div>`;
   }],
   theatre: ['Theatre', 'review', D => {
@@ -1304,7 +1305,7 @@ const card = (title, why, body, cls) => `<section class="card ${cls || ''}"><h3>
 const none = t => `<p class="empty">${esc(t || 'Nothing recorded in these dates.')}</p>`;
 function tile(D, name, xs, o = {}) {
   const v = o.value || (g => g.length), S = o.only || D.S, before = o.prev ? v(o.prev) : null, now = v(xs), diff = before >= 10 ? Math.round((now - before) / before * 100) : null;
-  const d = [o.of >= 10 ? pct(now, o.of) + '% of ' + o.ofWhat : '', o.extra || '', diff != null ? (diff === 0 ? 'Same as ' : (diff > 0 ? '▲ ' : '▼ ') + Math.abs(diff) + (diff > 0 ? '% more than ' : '% fewer than ')) + D.r.was : ''].filter(Boolean).join('<br>');
+  const d = [o.of >= 10 ? (now && now / o.of < .01 ? 'Under 1' : pct(now, o.of)) + '% of ' + o.ofWhat : '', o.extra || '', diff != null ? (diff === 0 ? 'Same as ' : (diff > 0 ? '▲ ' : '▼ ') + Math.abs(diff) + (diff > 0 ? '% more than ' : '% fewer than ')) + D.r.was : ''].filter(Boolean).join('<br>');
   return `<button class="tile" data-list="${keep(name, xs, o.line)}"><span class="n">${esc(name)}</span><span class="big">${fmt(now)}</span>
     ${D.S.length > 1 ? `<span class="split">${S.map(s => { const k = v(by(xs, s)); return k ? `<i class="${s}" style="flex:${k}"></i>` : ''; }).join('')}</span><span class="two">${D.S.map(s => `<span><i class="dot ${s}"></i>${CENTRES[s].short} <b>${S.includes(s) ? fmt(v(by(xs, s))) : 'no times'}</b></span>`).join('')}</span>` : ''}
     <span class="d">${d}</span></button>`;
@@ -1318,7 +1319,7 @@ function bars(D, xs, fn, o = {}) {
   if (!ks.length) return none(o.empty);
   const extra = !o.order && ks.length > (o.top || 10) ? ks.length - (o.top || 10) : 0;
   ks = extra ? ks.slice(0, o.top || 10) : ks;
-  const share = (k, s) => base[s] ? by(rows[k], s).length / base[s] : 0, max = Math.max(...ks.map(k => Math.max(...D.S.map(s => share(k, s)))), .0001);
+  const share = (k, s) => o.noShare ? by(rows[k], s).length : base[s] ? by(rows[k], s).length / base[s] : 0, max = Math.max(...ks.map(k => Math.max(...D.S.map(s => share(k, s)))), .0001);
   return key(D.S) + ks.map(k => `<button class="row" data-list="${keep((o.title || '') + k, rows[k], o.line)}"><span class="l">${esc(k)}</span><span>${D.S.map(s => { const n = by(rows[k], s).length, p = share(k, s) * 100;
     return `<span class="b"><i class="${s}" style="width:${n ? Math.max(1, share(k, s) / max * 100) : 0}%"></i><span>${fmt(n)}${base[s] >= 10 && !o.noShare ? ' · ' + (p > 0 && p < 1 ? '<1' : Math.round(p)) + '%' : ''}</span></span>`; }).join('')}</span></button>`).join('') +
     `<p class="note">${o.note ? esc(o.note) + ' ' : ''}Based on ${D.S.map(s => fmt(base[s]) + (D.S.length > 1 ? ' at ' + CENTRES[s].name : ' ' + (o.what || 'cases'))).join(' and ')}.${extra ? ' ' + extra + ' smaller groups are not shown.' : ''}</p>`;
