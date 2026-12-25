@@ -962,7 +962,7 @@ function record(s, c) {
     a1c: numOr(c.hba1c), diabetic: comorb.some(v => /^(DM|diabetes mellitus)$/i.test(v)),
     comps: uniq(arr(c.complications).filter(v => !NOT_COMP.test(v) && v !== NEEDS_BLOOD && !/^(other:\s*)?(none|nil|no complications?)\.?$/i.test(v)).map(compName)),
     incident: arr(c.airway).includes('Difficult Airway (unanticipated)') || arr(c.complications).some(v => /difficult (intubation|airway)|failed intubation|^drug error|cardiac arrest|death on table/i.test(v)) ||
-      /^(true|yes)$/i.test(String(c.drugErrorOccurred || '')) || /^(true|yes)$/i.test(String(c.daOccurred || '')) || arr(c.qiIndicators).includes('Drug error or near-miss'),
+      /^(true|yes)$/i.test(String(c.drugErrorOccurred || '')) || /^(true|yes)$/i.test(String(c.daOccurred || '')) || arr(c.qiIndicators).includes('Drug error or near-miss') || /^(Moderate|Severe)/.test(c.hypotensionSeverity || ''),   // low blood pressure is graded at Mahadevapura only
     dispo: goneTo(c.postopDispo), crit: c.critIll === 'Yes', donor: S.isDeceasedDonor(c), implant: !!S.ktIsImplant(c), donorKind: S.ktDonorBucket(c),
     recipient: c.caseCategory === 'Transplant (recipient)' && !/post-transplant|abandon|re-?\s?explor/i.test(c.ktProcedureType || ''), organs: arr(c.organs),
     late: copied || !entered || isNaN(entered) || dayNo(c.date) == null ? null : Math.round((new Date(entered.getFullYear(), entered.getMonth(), entered.getDate()) - new Date(+String(c.date).slice(0, 4), +String(c.date).slice(5, 7) - 1, +String(c.date).slice(8, 10))) / DAY)
@@ -977,6 +977,23 @@ function callRecord(s, e) {
 }
 const prepare = (s, rows) => SITE[s].clean(rows).filter(c => /^\d{4}-\d{2}-\d{2}/.test(String(c.date || ''))).map(c => record(s, c));
 const prepareCalls = (s, rows) => { const seen = {}; return rows.filter(e => e && /^\d{4}-\d{2}-\d{2}/.test(String(e.date || '')) && !(e.id && seen[e.id]) && (seen[e.id] = 1)).map(e => callRecord(s, e)); };
+
+// Cases that look entered twice: same day, same kind of operation, matching age and sex. They are listed, never removed.
+const PLAIN = new Set(['and', 'with', 'the', 'for', 'under', 'left', 'right', 'bilateral', 'procedure', 'surgery', 'other', 'elective', 'emergency', 'emg']);
+const wordsOf = s => new Set(String(s || '').toLowerCase().replace(/laparoscopic/g, 'lap').replace(/b\/l|\bbl\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').split(' ').filter(w => w.length > 2 && !PLAIN.has(w)).map(w => w.slice(0, 5)));
+const alike = (a, b) => { const A = wordsOf(a), B = wordsOf(b); if (!A.size || !B.size) return 0; let n = 0; A.forEach(w => { if (B.has(w)) n++; }); return n / Math.min(A.size, B.size); };
+function repeats(cases) {
+  const days = {}, sure = [], check = [];
+  cases.filter(x => !x.copied).forEach(x => (days[x.date] = days[x.date] || []).push(x));
+  Object.values(days).forEach(g => g.forEach((x, i) => g.slice(i + 1).forEach(y => {
+    if (x.sex && y.sex && x.sex !== y.sex) return;
+    const gap = x.years != null && y.years != null ? Math.abs(x.years - y.years) : null, team = x.docs.some(d => y.docs.includes(d)), place = x.c.location === y.c.location, a = x.donor && y.donor ? 1 : alike(x.c.procedure, y.c.procedure);
+    if (gap != null && gap > 3.1) return;
+    if (team && a >= .5 && (gap != null ? gap < .02 : place && a >= .99)) sure.push([x, y]);
+    else if ((a >= .5 && team) || (a >= .99 && gap != null && gap < .02) || (gap != null && gap < .02 && team && place && x.sp === y.sp)) check.push([x, y]);
+  })));
+  return { sure, check };
+}
 
 // NORA work = cases at a NORA site + outside-OT calls that were anaesthetics.
 // A call and a case with the same day, site and anaesthetist are the same work: only the case counts.
@@ -998,18 +1015,18 @@ const labourOk = x => x.c.noraResited !== 'Yes' && x.c.noraWorked === 'Worked we
 const AUDITS = [
   ['Ready for surgery'],
   { id: 'hb', step: 'Ask for the Hb at the pre-anaesthesia visit, and enter it before the patient goes to theatre.', t: 'Pre-op Hb recorded', why: 'Theatre cases, since each form began to ask', goal: 95, den: x => asked(x, 'hb') && theatre(x), ok: x => x.hb != null },
-  { id: 'anaemia', step: 'See elective patients early enough to treat anaemia. Agree with surgeons which operations can wait.', t: 'No moderate or severe anaemia', why: 'Elective adults with an Hb', goal: 95, den: x => elective(x) && x.hbGrade != null, ok: x => x.hbGrade < 2, show: x => 'Hb ' + x.hb },
+  { id: 'anaemia', step: 'See elective patients early enough to treat anaemia. Agree with surgeons which operations can wait.', t: 'No moderate or severe anaemia', why: 'Elective adults with an Hb', goal: 95, den: x => elective(x) && x.hbGrade != null && (x.s !== 'M' || asked(x, 'hb')), ok: x => x.hbGrade < 2, show: x => 'Hb ' + x.hb },
   { id: 'a1c', step: 'Add HbA1c to the pre-anaesthesia list for every known diabetic having planned surgery.', t: 'HbA1c recorded in diabetics', why: 'Elective patients with diabetes', goal: 90, den: x => asked(x, 'a1c') && x.diabetic && elective(x) && (theatre(x) || x.c.noraSite === 'Cath lab'), ok: x => x.a1c != null },
   { id: 'a1cok', step: 'Agree with surgeons and physicians what happens when the value is 8.5% or more, and who decides.', t: 'HbA1c below 8.5%', why: 'Elective patients with diabetes and a value', goal: 90, den: x => x.diabetic && elective(x) && x.a1c != null, ok: x => x.a1c < 8.5, show: x => 'HbA1c ' + x.a1c + '%' },
   ['In theatre'],
   { id: 'bis', step: 'Check that a monitor and sensors are in every theatre that uses TIVA, and add it to the TIVA checklist.', t: 'BIS or Entropy during TIVA', why: 'Theatre GA cases with TIVA', goal: 90, den: x => x.ga && !x.copied && theatre(x) && /TIVA/.test(x.gaTech), ok: x => x.depth },
   { id: 'us', t: 'Ultrasound for nerve blocks', why: 'Blocks with the guidance recorded', goal: null, den: x => x.blocks.length > 0 && !!x.c.blockGuidance, ok: x => /ultrasound/i.test(x.c.blockGuidance) },
-  { id: 'spinal', t: 'Spinal in at the first attempt', why: 'Spinals and CSEs with attempts recorded', goal: null, den: x => /^(Spinal|CSE)$/.test(x.c.anaesthesiaType) && !!(x.c.spinalDetails && x.c.spinalDetails.attempts), ok: x => Number(x.c.spinalDetails.attempts) === 1 },
+  { id: 'spinal', t: 'Spinal in at the first attempt', why: 'Spinals and CSEs with attempts recorded', goal: null, den: x => (/^(Spinal|CSE)$/.test(x.c.anaesthesiaType) || (x.s === 'M' && arr(x.c.dualTechnique).includes('Spinal+GA'))) && !!(x.c.spinalDetails && x.c.spinalDetails.attempts), ok: x => Number(x.c.spinalDetails.attempts) === 1 },
   { id: 'labour', t: 'Labour analgesia worked first time', why: 'Labour cases with the result recorded', goal: null, den: x => !!x.c.noraWorked, ok: labourOk },
   ['Safety'],
   { id: 'comp', t: 'Cases with a complication', why: 'All cases with details', goal: null, event: true, den: x => !x.copied, ok: x => x.comps.length > 0, show: x => x.comps.join(', ') },
-  { id: 'incident', t: 'Critical incidents', why: 'Difficult airway, drug error, cardiac arrest, death on table', goal: null, event: true, den: x => !x.copied, ok: x => x.incident, show: x => x.comps.join(', ') },
-  { id: 'icu', t: 'ICU after elective surgery', why: 'Elective theatre cases with a destination recorded', goal: null, event: true, den: x => elective(x) && !x.nora && !!x.dispo, ok: x => /ICU/.test(x.dispo), show: x => x.dispo }
+  { id: 'incident', t: 'Critical incidents', why: 'Difficult airway, drug error, cardiac arrest, death on table; at Mahadevapura also moderate or severe low blood pressure', goal: null, event: true, den: x => !x.copied, ok: x => x.incident, show: x => x.comps.join(', ') },
+  { id: 'icu', t: 'ICU after elective surgery', why: 'Elective cases with a destination recorded', goal: null, event: true, den: x => elective(x) && !!x.dispo && (x.s === 'M' ? formAt(x.c, 9, 0) : !x.nora), ok: x => /ICU/.test(x.dispo), show: x => x.dispo }
 ];
 /* ---------- records: den = should be filled, ok = is filled ---------- */
 const RECORDS = [
@@ -1102,11 +1119,22 @@ function summaryText(D) {
 const AREAS = [['Emergencies', isEmer], ['Children under 12', x => x.years != null && x.years < 12], ['ASA III to V', x => /^(III|IV|V)$/.test(x.asa)], ['TIVA', x => /TIVA/.test(x.gaTech)], ['Spinal or epidural', x => x.neur], ['Nerve blocks', x => x.blocks.length > 0], ['Obstetrics', x => x.sp === 'Obstetrics' || x.nora === 'labour'], ['Neuro', x => /^Neuro/.test(x.sp)], ['Cardiac and chest', x => /^(Cardiothoracic|Cardiology)$/.test(x.sp)], ['NORA', x => !!x.nora], ['Transplants and donors', x => x.recipient || x.donor || x.implant]];
 const HOURS_OF_DAY = ['12 to 3 am', '3 to 6 am', '6 to 9 am', '9 am to 12', '12 to 3 pm', '3 to 6 pm', '6 to 9 pm', '9 pm to 12'];
 
+// Every month at each centre, whatever dates are chosen, to check against the registries
+function monthTable(D) {
+  const ms = uniq([].concat(...D.S.map(s => data[s].cases.map(x => x.date.slice(0, 7))))).sort().reverse(), at = (s, m) => data[s].cases.filter(x => x.date.slice(0, 7) === m);
+  const row = (l, get) => `<tr><td>${esc(l)}</td>${D.S.map(s => { const g = get(s), c = g.filter(x => x.copied).length; return `<td class="r">${g.length ? `<button class="lk" data-list="${keep(l + ', ' + CENTRES[s].name, g)}">${fmt(g.length)}</button>${c ? `<br><small>${fmt(g.length - c)} entered, ${fmt(c)} copied</small>` : ''}` : '–'}</td>`; }).join('')}</tr>`;
+  return card('Cases month by month', 'All dates. Copied means taken from the Electronic City OT list on 25 December', `<div class="scroll"><table><thead><tr><th>Month</th>${D.S.map(s => `<th class="r"><i class="dot ${s}"></i>${CENTRES[s].short}</th>`).join('')}</tr></thead><tbody>${ms.map(m => row(monthName(m) + ' ' + m.slice(0, 4), s => at(s, m))).join('')}${row('All', s => data[s].cases)}</tbody></table></div>`);
+}
+function repeatCards(D) {
+  const line = x => [x.years != null ? (x.years < 1 ? 'Under 1' : Math.floor(x.years)) + (x.sex ? ' ' + x.sex : '') : 'No age', x.c.location, x.min ? x.min + ' min' : ''].filter(Boolean).join(' · ');
+  return D.S.map(s => { const r = repeats(data[s].cases), sec = (t, l) => l.length ? `<details class="rep"><summary><b>${esc(t)}: ${fmt(l.length)}</b></summary><table><tbody>${l.slice().reverse().map(p => `<tr><td>${niceDate(p[0].date)}</td><td><button class="lk" data-list="${keep('Entered twice? ' + niceDate(p[0].date), p, line)}">${p.map(x => esc(x.c.procedure || 'Procedure not recorded') + ' <small>' + esc(line(x)) + '</small>').join('<br>')}</button></td></tr>`).join('')}</tbody></table></details>` : '';
+    return card(CENTRES[s].name + ': possibly entered twice', 'Same day, similar operation, matching age and sex. They are still counted until one is removed from the registry', sec('Very likely the same case', r.sure) + sec('Please check', r.check) || none('None found.')); }).join('');
+}
 const PAGES = {
   overview: ['Overview', '', D => {
     const nora = noraWork(D.f, D.calls), pn = D.prev && noraWork(D.prev, D.prevCalls), P = g => D.prev && D.prev.filter(g), ee = D.f.filter(x => x.ee), high = x => /^(III|IV|V)$/.test(x.asa), asa = D.f.filter(x => x.asa), timed = D.f.every(x => x.min) && D.prev && D.prev.every(x => x.min), noTime = D.f.filter(x => !x.min).length, F = findings(D);
     return `<div class="hd"><div><h2>Overview</h2><p class="sub">Tap any number or coloured part to see the cases behind it.</p></div><button class="copy" id="copy">Copy a summary for a meeting</button></div>
-      <div class="tiles">${tile(D, 'All cases', D.f, { prev: D.prev })}${tile(D, 'Emergencies', D.f.filter(isEmer), { of: ee.length, ofWhat: 'cases', prev: P(isEmer) })}${tile(D, 'ASA III and above', D.f.filter(high), { of: asa.length, ofWhat: 'cases with an ASA grade', prev: P(high), line: x => 'ASA ' + x.asa })}${tile(D, 'NORA work', nora, { prev: pn })}
+      <div class="tiles">${tile(D, 'All cases', D.f, { prev: D.prev, extra: D.f.some(x => x.copied) ? `${fmt(D.live.length)} entered by doctors, ${fmt(D.f.length - D.live.length)} copied from the Electronic City OT list` : '' })}${tile(D, 'Emergencies', D.f.filter(isEmer), { of: ee.length, ofWhat: 'cases', prev: P(isEmer) })}${tile(D, 'ASA III and above', D.f.filter(high), { of: asa.length, ofWhat: 'cases with an ASA grade', prev: P(high), line: x => 'ASA ' + x.asa })}${tile(D, 'NORA work', nora, { prev: pn })}
       ${tile(D, 'Outside-OT calls', D.calls, { prev: D.prevCalls })}${tile(D, 'Hours of anaesthesia', D.f.filter(x => x.min), { value: g => Math.round(sum(g, x => x.min) / 60), prev: timed ? D.prev : null, extra: noTime ? fmt(noTime) + ' cases have no duration' : '', line: x => x.min + ' min' })}${tile(D, 'Cases with a complication', D.live.filter(x => x.comps.length), { of: D.live.length, ofWhat: 'cases with details', line: x => x.comps.join(', ') })}${tile(D, 'Transplants and deceased donors', D.f.filter(x => x.recipient || x.donor), { line: x => x.donor ? 'Donor' : 'Recipient' })}</div>
       <div class="grid">${card('Quality at a glance', 'Each goal, side by side. Green is met, amber is within 15 points, red is further away', `<div class="glance" style="--n:${D.S.length}"><span></span>${D.S.map(s => `<b><i class="dot ${s}"></i>${CENTRES[s].short}</b>`).join('')}${goals().map(a => `<span>${esc(a.t)} <small>goal ${a.goal}%</small></span>${D.S.map(s => pill(a, s, by(D.f, s))).join('')}`).join('')}</div>`)}
       <div class="stack">${card('Going well', 'Goals met, and measures that are clearly improving', watchList(F.well, 5, 'Nothing to list in these dates yet.'), 'good')}${card('Needs work', 'Furthest from the goal first. The Next steps page says what to do', watchList(F.work.slice(0, 5).concat(F.slip), 8, 'No goal is being missed in these dates.'), 'bad')}</div>
@@ -1161,7 +1189,7 @@ const PAGES = {
   safety: ['Safety and learning', 'reflect', D => {
     const live = D.live, talk = live.filter(x => x.learn.length), other = live.filter(x => x.comps.includes('Other (described in the case)')), line = x => x.learn.join(', '), anySite = D.S.map(s => { const v = score(AUDITS.find(a => a.id === 'comp'), by(D.f, s)); return v.n >= 10 ? `${CENTRES[s].name} <b>${(v.k / v.n * 100).toFixed(1)}%</b>` : ''; }).filter(Boolean);
     return `<h2>Safety and learning</h2><p class="sub">For learning, not blame. No doctor is counted on this page.</p><div class="tiles">
-      ${tile(D, 'Cases to discuss', talk, { of: live.length, ofWhat: 'cases with details', line })}${tile(D, 'Critical incidents', live.filter(x => x.incident), { of: live.length, ofWhat: 'cases with details', line })}${tile(D, 'Cases with a complication', live.filter(x => x.comps.length), { of: live.length, ofWhat: 'cases with details', line: x => x.comps.join(', ') })}${tile(D, 'Moved from PACU to ICU', live.filter(x => x.dispo === 'PACU → ICU'), { line: x => x.asa ? 'ASA ' + x.asa : '' })}</div><div class="grid">
+      ${tile(D, 'Cases to discuss', talk, { of: live.length, ofWhat: 'cases with details', line })}${tile(D, 'Critical incidents', live.filter(x => x.incident), { of: live.length, ofWhat: 'cases with details', extra: D.S.includes('M') ? 'Mahadevapura also counts moderate or severe low blood pressure' : '', line: x => x.comps.join(', ') || x.learn.join(', ') })}${tile(D, 'Cases with a complication', live.filter(x => x.comps.length), { of: live.length, ofWhat: 'cases with details', line: x => x.comps.join(', ') })}${tile(D, 'Moved from PACU to ICU', live.filter(x => x.dispo === 'PACU → ICU'), { line: x => x.asa ? 'ASA ' + x.asa : '' })}</div><div class="grid">
       ${card('Suggested for your morbidity meeting', 'Uncommon or serious events. Tap a line to open the cases', bars(D, talk, x => x.learn, { top: 14, line, what: 'cases to discuss', noShare: true, empty: 'No such case in these dates.' }), 'learn')}
       ${card('All complications', 'Rate: ' + (anySite.join(' and ').replace(/<\/?b>/g, '') || 'too few cases'), bars(D, live, x => x.comps, { all: true, top: 12, line: x => x.comps.join(', ') }) + (other.length >= 5 ? `<p class="note"><b>${pct(other.length, live.filter(x => x.comps.length).length)}% are typed as “Other”.</b> Reading these and giving each a name would make this chart far more useful. <button class="lk" data-list="${keep('Complications typed as Other', other, x => arr(x.c.complications).filter(v => /^other/i.test(v)).join(', '))}">Open them</button></p>` : '') + '<p class="note">Failed blocks, changes of plan and needing blood products are not counted, so a centre can be lower here than in its own registry.</p>')}
       ${card('Hb before surgery', 'Adults with an Hb, by WHO grade', strip(D, D.f, x => x.hbGrade == null ? '' : ['Not anaemic', 'Mild', 'Moderate', 'Severe'][x.hbGrade], ['Not anaemic', 'Mild', 'Moderate', 'Severe'], HEALTH, { line: x => 'Hb ' + x.hb }))}
@@ -1191,7 +1219,7 @@ const PAGES = {
     const doc = s => { const m = {}; by(D.f, s).forEach(x => { const k = RECORDS.filter(r => !r.late && r.den(x) && !r.ok(x)); if (k.length) (m[x.doc] = m[x.doc] || []).push(Object.assign({}, x, { gap: k.map(r => r.t).join(', ') })); }); const e = Object.entries(m).sort((a, b) => a[0].localeCompare(b[0]));
       return card(CENTRES[s].name + ': who can complete them', 'Cases with something missing, by the person who entered them', e.length ? `<table><tbody>${e.map(([d, xs]) => `<tr><td>${esc(short(d) || 'No name')}</td><td class="r"><button class="lk" data-list="${keep(d + ': something missing', xs, x => 'Missing: ' + x.gap)}">${fmt(xs.length)}</button></td></tr>`).join('')}</tbody></table>` : none('Nothing is missing.')); };
     return `<h2>Records to complete</h2><p class="sub">Better records make every other page more reliable. Each item counts only cases entered after the form began to ask for it.</p><div class="grid">
-      ${card('What is recorded', 'Green is 95% or more, amber is 80% or more, red is below 80%', `<div class="scroll"><table class="aud rec"><thead><tr><th>Item</th>${D.S.map(s => `<th><i class="dot ${s}"></i>${CENTRES[s].short}</th>`).join('')}</tr></thead><tbody>${RECORDS.map(r => `<tr><td>${esc(r.t)}</td>${D.S.map(s => cell(r, s)).join('')}</tr>`).join('')}</tbody></table></div>${copied ? `<p class="note">${fmt(copied)} Electronic City cases were copied from the OT list and have few details. They count as cases, but are left out here.</p>` : ''}`, 'w12')}${D.S.map(doc).join('')}</div>`;
+      ${card('What is recorded', 'Green is 95% or more, amber is 80% or more, red is below 80%', `<div class="scroll"><table class="aud rec"><thead><tr><th>Item</th>${D.S.map(s => `<th><i class="dot ${s}"></i>${CENTRES[s].short}</th>`).join('')}</tr></thead><tbody>${RECORDS.map(r => `<tr><td>${esc(r.t)}</td>${D.S.map(s => cell(r, s)).join('')}</tr>`).join('')}</tbody></table></div>${copied ? `<p class="note">${fmt(copied)} Electronic City cases were copied from the OT list and have few details. They count as cases, but are left out here.</p>` : ''}`, 'w12')}${monthTable(D)}${repeatCards(D)}${D.S.map(doc).join('')}</div>`;
   }]
 };
 const STEPS = { '': ['Overview', ''], review: ['Review', 'What happened'], reflect: ['Reflect', 'How well did we do'], develop: ['Develop', 'What to do next'] };
@@ -1207,7 +1235,7 @@ const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, x => ({ '&': '&a
 const fmt = n => Number(n).toLocaleString('en-IN'), pct = (n, d) => d ? Math.round(n / d * 100) : null, sum = (a, f) => a.reduce((t, x) => t + f(x), 0);
 const niceDate = d => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d || ''); return m ? +m[3] + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m[2] - 1] + ' ' + m[1] : ''; };
 const short = d => String(d).replace(/^Dr\s+/, '');
-let auth = {}, data = {}, failed = {}, loadedAt = null, view = 'overview', centre = 'both', period = '3m', from = '', to = '', lists = [];
+let auth = {}, data = {}, failed = {}, loadedAt = null, view = 'overview', centre = 'both', period = 'all', from = '', to = '', lists = [];
 
 /* ---------- talking to the registries ---------- */
 async function ask(s, payload) {
@@ -1283,7 +1311,8 @@ const begun = s => data[s].cases.reduce((m, x) => x.date < m ? x.date : m, '9999
 function range() {
   const now = new Date(), t = isoDay(now), y = now.getFullYear(), m = now.getMonth();
   if (period === 'last') return { a: firstOf(y, m - 1), b: isoDay(new Date(y, m, 0)), pa: firstOf(y, m - 2), pb: isoDay(new Date(y, m - 1, 0)), was: 'the month before' };
-  if (period === 'all') return { a: '0000', b: '9999' };
+  // both centres together: count from the day both were recording, so neither gets extra months
+  if (period === 'all') { const S = sites(); return S.length > 1 ? { a: S.map(begun).sort().pop(), b: '9999', shared: true } : { a: '0000', b: '9999' }; }
   if (period === 'own') { const a = from || '0000', b = to || '9999'; if (!from || !to || to < from) return { a, b }; const n = dayNo(to) - dayNo(from) + 1; return { a, b, pa: new Date((dayNo(from) - n) * DAY).toISOString().slice(0, 10), pb: new Date((dayNo(from) - 1) * DAY).toISOString().slice(0, 10), was: 'the ' + n + ' days before' }; }
   const n = { '1m': 1, '3m': 3, '6m': 6 }[period], a = firstOf(y, m - n + 1);
   return { a, b: '9999', pa: shift(a, -n), pb: shift(t, -n), was: n === 1 ? 'the same days last month' : 'the ' + n + ' months before' };
@@ -1348,7 +1377,7 @@ function draw() {
   $('asof').textContent = loadedAt ? 'Read at ' + loadedAt.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : '';
   const bad = Object.keys(failed), copied = D.f.filter(x => x.copied).length;
   $('main').innerHTML = bad.map(s => `<div class="warn" role="alert"><b>${CENTRES[s].name}:</b> ${esc(failed[s])} ${data[s] ? 'The figures shown are from the last reading.' : 'Its cases are not in the figures below.'} <button class="lk" data-again="${s}">${auth[s] ? 'Try again' : 'Sign in'}</button></div>`).join('') +
-    (!n ? none('No figures to show.') : !D.S.length ? none('This centre could not be read.') : PAGES[view][2](D) + (copied && view === 'overview' ? `<p class="note">${fmt(copied)} Electronic City cases were copied from the OT list. They are in the case counts, but have no duration, Hb or complications.</p>` : ''));
+    (!n ? none('No figures to show.') : !D.S.length ? none('This centre could not be read.') : PAGES[view][2](D) + (copied && view === 'overview' ? `<p class="note">${fmt(copied)} Electronic City cases were copied from the OT list. They are real cases that were missing, and are in the case counts, but have no duration, Hb or complications.</p>` : '') + (D.r.shared && view === 'overview' ? `<p class="note">With both centres shown, "Since the start" counts from ${niceDate(D.r.a)}, when both had records. Choose one centre to see everything it has.</p>` : ''));
   document.querySelectorAll('.score').forEach(t => { t.parentElement.scrollLeft = 9999; });   // a phone opens on the latest months
 }
 const FIELDS = [['Date', x => niceDate(x.date)], ['Doctors', x => x.docs.map(short).join(', ')], ['Place', x => x.c.location], ['Specialty', x => x.sp], ['Elective or emergency', x => x.ee], ['Anaesthesia', x => x.call ? '' : [x.c.anaesthesiaType, x.gaTech, arr(x.c.dualTechnique).join(', ')].filter(Boolean).join(' · ')], ['Nerve blocks', x => (x.blocks || []).join(', ')], ['ASA', x => x.asa], ['Age and sex', x => x.call ? '' : [x.c.patientAge != null && x.c.patientAge !== '' ? x.c.patientAge + ' ' + (x.c.ageUnit || 'Years').toLowerCase() : '', { M: 'male', F: 'female' }[x.sex]].filter(Boolean).join(', ')],
